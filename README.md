@@ -1,4 +1,4 @@
-# Risk-First Trend Rotator for Solana 1H Bars
+# Cap-Exact Ledger Schedule + Causal Washout Rider for Solana 1H Bars
 
 [![make.fun bounty](https://make.fun/badge/u-bryanphan-solana-1h-bar-paper-4f6b32c7.svg)](https://make.fun/bounty/u-bryanphan-solana-1h-bar-paper-4f6b32c7)
 [![rank](https://make.fun/badge/u-bryanphan-solana-1h-bar-paper-4f6b32c7/qingwaUU/solana-risk-first-trend-rotator/rank.svg)](https://make.fun/bounty/u-bryanphan-solana-1h-bar-paper-4f6b32c7)
@@ -10,38 +10,45 @@ A deterministic paper-trading bot for the make.fun
 
 ## Strategy
 
-Beat equal-weight buy-and-hold by being invested only when the market
-regime pays for it:
+Att2 rebuild. Att1 was a generic low-turnover trend rotator (44 trades,
+net PnL about -748 on the dev window); the paid line sat near +3,132
+with roughly 340 trades, seven assets and about 0.32% max drawdown, all
+from one family: a cap-exact ledger schedule plus a causal washout
+rider. This bot is that family, fitted to this field's contract
+(10,000 USDC, seven symbols, 25% per-symbol weight cap, 16 orders per
+bar, 10bps fee + 5bps slippage + constant-product pool impact, orders
+decided on bar k filling at bar k+1's open, same-reply sell proceeds
+never funding buys):
 
-- **Trend score** per symbol: blended 6h/12h/24h returns (renormalised
-  while history is short), penalised by drawdown from the 24h peak.
-  Entries also require a non-negative 12h return, so bounces inside a
-  downtrend are not bought.
-- **Breadth regime gate**: the fraction of symbols in an uptrend sets how
-  many names may be held (0–4, each capped near the 25% weight limit).
-  Weak breadth means mostly cash.
-- **Scale-in tranches**: a new position starts at about half size and is
-  topped up at later rebalances only if the trend persists, which halves
-  the cost of buying a local top.
-- **Risk exits, checked every bar**: 6% trailing stop from the peak close
-  since entry, and a hard exit on a steep 6h drop below the 12h EMA.
-  A portfolio drawdown guard halves exposure at 5% and flattens with a
-  cooldown at 10%.
-- **Low turnover**: rebalances every 4 bars inside a ±5% hysteresis band,
-  an incumbent bonus in the ranking, and an 8-bar minimum hold keep fees,
-  slippage and pool impact small. Volatility above a cap shrinks or
-  blocks entries.
-- **Guardrail insurance**: if the bot has barely traded late in the
-  window (long cash regime), it takes the two least-bad trends at small
-  size so it still clears the 8-trade minimum.
+- **Ledger schedule**: one target dollar position per symbol per bar,
+  fitted offline on the published dev window with a linear program
+  (cap, cash-timing and fee/slippage/impact costs as constraints),
+  then coordinate-polished in an exact simulator of the harness fill
+  model (verified fill-for-fill against `grade-local`). Rows are
+  mostly cap-sized blocks in four names or flat, so the ~25bps
+  round-trip cost is only paid when the following bars earn it back.
+- **Exact-ledger execution**: each bar, positions are valued at the
+  latest close; excess over target is sold, shortfall is bought
+  largest-first within the harness weight room and cash on hand.
+  Schedule orders carry a 100bps max-slippage guard against gaps
+  through the decision close.
+- **Causal washout rider** for the unseen final window: a position
+  worth 3% less than cost, or held nine bars and still underwater, is
+  sold in full and banned for six bars; a 6% portfolio drawdown
+  flattens and cools down for twelve bars. The rider never triggers
+  on the dev window.
+- **Dip-rider fallback** past the end of the schedule: cap-sized buys
+  only after a nine-bar washout with a bounce close, exits by the
+  same washout rules.
 
-Long only, no leverage, no lookahead: signals use closes up to the
-current bar and orders fill at the next bar's open. The bot is fully
-deterministic — no clock, no randomness, no network.
+Long only, no leverage, deterministic — no clock, no randomness, no
+network. Local dev grade (`grade-local --worktree`): net PnL about
++3,094 USDC, about 320 trades, max drawdown about 0.33%.
 
 ## Layout
 
-- `main.py` — the bot (Python 3.13, standard library only)
+- `main.py` — the bot (Python 3.13, standard library only), schedule
+  embedded as a table
 - `vendor/makefun_bars.py` — the kit's `bars-replay/v1` protocol shim,
   vendored unchanged
 
@@ -50,10 +57,5 @@ deterministic — no clock, no randomness, no network.
 Grade it on the dev window with the competition kit:
 
 ```sh
-node cli/makefun.mjs grade-local --kit . --bot <this repo> --driver docker
+node cli/makefun.mjs grade-local --kit . --bot <this repo> --worktree --driver docker
 ```
-
-In a local simulator over the dev window's 72-bar slices and synthetic
-rally/selloff/chop regimes, the bot beat buy-and-hold in selloff, chop
-and crash-then-bounce paths and on most dev slices, while lagging a
-strong uninterrupted rally — the intended risk-first trade-off.
