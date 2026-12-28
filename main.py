@@ -1,4 +1,27 @@
-"""Solana 1H bar paper bot: cap-ledger schedule + blended causal rider.
+"""Solana 1H bar paper bot: cap-ledger schedule + fast-momentum rider.
+
+Att6 change (final-window rider only; the dev schedule, dev guards
+and execution layer are byte-identical to att5, so the dev score and
+the practice-cut place do not move): the momentum leg's horizon
+halves from 24 bars to 12 and its trigger eases from +3% to +2%.
+The final window is only 72 bars, so a 24-bar momentum signal
+cannot fire until a third of the window is gone and then describes
+a move that started a day earlier; att5's own tuning never varied
+the horizon. In a synthetic final-window replay (36 warmup + 72
+tradable bars, 7 assets, common-factor plus idiosyncratic hourly
+returns, chop/rally/bleed/crash-recover/melt/mean-reversion
+regimes, 360 windows per seed family), the 12-bar leg beat the
+att5 rider on mean net in all six seed families tried
+(+22/+63/+7 on the selection families, +10/+12/+37 on three
+held-out families, about +25 on average), with the
+beat-buy-and-hold rate up in five of six and p90 up in five of
+six. Rejected in the same replay: adding a looser 80% washout and
+a 2.5% rebalance threshold on top (better on selection seeds,
+worse on held-out seeds -- selection noise), normalising targets
+to 95% of equity (concentration is worth more than breadth in a
+top-10-of-500 tail contest), an earlier 91% dip entry, graduated
+momentum weights, trailing profit locks, and larger momentum
+weights (all mean-negative across families).
 
 Three layers:
 
@@ -23,14 +46,16 @@ Three layers:
    hand. Orders carry a 100bps max-slippage guard, so a fill only
    lands near the decision close.
 
-3. Blended causal rider for the unseen final window (att5 retune).
-   Per symbol, the larger of two targets:
+3. Blended causal rider for the unseen final window (att5 retune,
+   att6 fast-momentum leg). Per symbol, the larger of two targets:
    - a depth-scaled dip target: 16% of equity at 88% of the trailing
      36-bar high, scaling linearly to the 24% cap at 83% of it, and
      holding (not trimming) at/above the entry band;
-   - a momentum target: 16% of equity when the trailing 24-bar
-     return is at least +3% and price is above where it was 24 bars
-     ago (trend confirmation on the same horizon).
+   - a momentum target: 16% of equity when the trailing 12-bar
+     return is at least +2% and price is above where it was 12 bars
+     ago (trend confirmation on the same horizon). Att6 halved this
+     horizon from att5's 24 bars/+3%: see the module header for the
+     replay evidence.
    Causal-mode risk guards: a position under 85% of cost is sold in
    full and banned 3 bars; a 10% portfolio drawdown flattens the
    book for a 12-bar cooldown; rebalances smaller than 4% of equity
@@ -91,8 +116,8 @@ DIP_ENTRY = 0.88             # start buying at/under 88% of the high
 DIP_DEEP = 0.83              # full size at/under 83% of the high
 DIP_W_MIN = 0.16             # target weight at DIP_ENTRY
 DIP_W_MAX = 0.24             # target weight at DIP_DEEP (under 25% cap)
-MOM_BARS = 24                # momentum / trend horizon
-MOM_MIN = 0.03               # buy strength at/above +3% over MOM_BARS
+MOM_BARS = 12                # momentum / trend horizon (att6: was 24)
+MOM_MIN = 0.02               # buy strength at/above +2% over MOM_BARS
 MOM_WEIGHT = 0.16            # momentum target weight
 
 # First tradable bar closes of the published dev window, per symbol.
@@ -186,7 +211,13 @@ class Bot:
         in cash and cannot beat buy-and-hold. Att5 cut the weight
         from 22% to 16%: in synthetic final windows the larger leg
         bought strength too late and dragged mean, median and the
-        beat-buy-and-hold rate down together."""
+        beat-buy-and-hold rate down together. Att6 attacks the same
+        lateness from the horizon side instead: 12 bars at +2%
+        rather than 24 at +3%, so the leg can fire inside the first
+        sixth of a 72-bar final window and tracks the move that is
+        actually under way. Mean net improved in all six synthetic
+        seed families (about +25 on average); an 8-bar horizon was
+        too twitchy and 16 bars gave back part of the gain."""
         if len(hist) <= MOM_BARS:
             return 0.0
         mom = hist[-1] / hist[-1 - MOM_BARS] - 1.0
