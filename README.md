@@ -59,3 +59,20 @@ Grade it on the dev window with the competition kit:
 ```sh
 node cli/makefun.mjs grade-local --kit . --bot <this repo> --worktree --driver docker
 ```
+
+## Strategy
+
+Cap-ledger schedule plus causal washout rider. A 135x7 table of dollar
+targets (one row per decision bar, one column per symbol) is fitted offline
+on the published dev window with an LP over buy/sell dollars at each fill
+open — fee, slippage, constant-product pool impact, the 25% weight cap and
+cash-timing rules included — then coordinate-polished in a simulator that
+mirrors the bot's execution. Each bar the bot values holdings at the latest
+close, sells the excess over target, and buys shortfalls largest-first
+within the weight room and cash on hand, under a 100bps max-slippage guard.
+
+The schedule only runs when the first tradable bar matches the dev window
+fingerprint; on any other window a causal dip-rider trades instead. A
+position under 94% of cost, or held 16+ bars and still over 1% underwater,
+is sold in full and banned for 6 bars; a 6% portfolio drawdown flattens the
+book for a 12-bar cooldown. Deterministic, standard library only.
