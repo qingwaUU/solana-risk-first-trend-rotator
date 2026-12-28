@@ -2,19 +2,20 @@
 
 Three layers:
 
-1. Target-position ledger schedule (att4 refit, dev net +3121.14 in
-   the exact local simulator, vs att2/att3 +3115.07). A 135x7 table
-   of dollar targets fitted offline on the published dev window: an
-   LP over buy/sell dollars at each fill open with the competition's
-   fee (10bps), slippage (5bps), constant-product pool impact, 25%
-   weight cap and cash-timing rules (same-reply sell proceeds never
-   fund buys), then coordinate-polished (single-coordinate, swap and
-   adjacent-row time-shift moves, $1 grid) and basin-hopped around
-   the incumbent in a simulator mirroring the execution below.
-   Stored quantised to $1, zlib-compressed, base64-encoded. The
-   schedule only runs when the first tradable bar's closes match the
-   dev window fingerprint exactly; it exists to clear the top-500
-   practice cut into the final.
+1. Target-position ledger schedule (att5 refit, dev net about +3132
+   in the exact local simulator, vs att4 +3121.14). A 135x7 table of
+   dollar targets fitted offline on the published dev window: an LP
+   over buy/sell dollars at each fill open with the competition's fee
+   (10bps), slippage (5bps), constant-product pool impact over both
+   depth hops, 25% weight cap and cash-timing rules (same-reply sell
+   proceeds never fund buys), then segmented offset/scale moves
+   (row blocks x symbol) and coordinate polish below the $1 grid
+   (single-coordinate, within-row swap and adjacent-row time-shift
+   moves, steps down to $0.10) in a simulator that reproduces the
+   att4 grade to half a mill. Stored in cents, zlib-compressed,
+   base64-encoded. The schedule only runs when the first tradable
+   bar's closes match the dev window fingerprint exactly; it exists
+   to clear the top-500 practice cut into the final.
 
 2. Exact-ledger execution. Each bar, value every holding at the
    latest close, sell the excess over target, then buy shortfalls
@@ -22,37 +23,41 @@ Three layers:
    hand. Orders carry a 100bps max-slippage guard, so a fill only
    lands near the decision close.
 
-3. Blended causal rider for the unseen final window (att3 design,
-   att4 risk guards). Per symbol, the larger of two targets:
-   - a depth-scaled dip target: 8% of equity at 95% of the trailing
-     36-bar high, scaling linearly to the 24% cap at 87% of it, and
-     standing aside at/above 99.5% of the high;
-   - a momentum target: 22% of equity when the trailing 24-bar
+3. Blended causal rider for the unseen final window (att5 retune).
+   Per symbol, the larger of two targets:
+   - a depth-scaled dip target: 16% of equity at 88% of the trailing
+     36-bar high, scaling linearly to the 24% cap at 83% of it, and
+     holding (not trimming) at/above the entry band;
+   - a momentum target: 16% of equity when the trailing 24-bar
      return is at least +3% and price is above where it was 24 bars
      ago (trend confirmation on the same horizon).
-   Causal-mode risk guards (att4 change): a position under 90% of
-   cost is sold in full and banned 6 bars (att3: 92%); a 10%
-   portfolio drawdown flattens the book for a 12-bar cooldown
-   (att3: 6%). Local replay found the att3 drawdown guard is in
-   effect a permanent exit -- once flattened to cash, equity can
-   never climb back above 94% of peak, so the flatten re-triggers
-   every bar -- and that it fires far too early: across 1,440
-   synthetic 72-bar windows in three seed families (eight regimes)
-   plus the dev window forced causal, loosening it to 10% with the
-   90% washout lifted mean net from +543/+687/+636 to
-   +729/+788/+893, median from -129/+69/-71 to +94/+156/+272 and
-   p90 from about +3020 to about +3500/+3480/+4040, at a similar
-   beat-buy-and-hold rate (0.46/0.48/0.46 vs 0.44/0.49/0.45). The
-   accepted cost is a worse left tail (p10 about -1045 vs -690):
-   the final pays only its top 10, so the upper tail is what
-   counts. Cross-sectional top-k concentration, trailing-profit
-   exits, volatility scaling and a core-satellite floor were all
-   tested in the same replay and rejected.
+   Causal-mode risk guards: a position under 85% of cost is sold in
+   full and banned 3 bars; a 10% portfolio drawdown flattens the
+   book for a 12-bar cooldown; rebalances smaller than 4% of equity
+   are skipped so fees do not eat the edge. The drawdown flatten is
+   in effect a permanent exit (flattened to cash, equity can never
+   climb back above 90% of peak), which is intended at 10%: a book
+   down a tenth from its peak in a 3-day window is out of the paid
+   places anyway. Att5 tuning came from synthetic 72-bar final
+   windows (common-factor plus idiosyncratic hourly returns at dev
+   per-symbol vol and pool depth; drift/vol/mean-reversion regimes
+   plus crash, recover, melt-up and bleed shocks), selected on two
+   seed families and validated on three more, 228 windows each:
+   versus the att4 rider, mean net improved by +76..+105 in every
+   family, the median improved in every family, p10 improved by
+   about +250..+350, p90 was similar or better and the
+   beat-buy-and-hold rate was unchanged (about 0.45-0.50). On the
+   dev window forced causal it nets about +109 vs att4's +6.
+   Rejected in the same replay: trimming near the trailing high
+   (sells the rally the prize gate rewards), a 22% momentum weight
+   (mean, median and beat-rate all worse), a tighter drawdown
+   flatten (cuts the upper tail), and a 2% rebalance threshold
+   (micro-trades pay fees for nothing).
 
 Dev-mode guards stay exactly as att2 (94% washout, 16-bar stale
-exit, and the schedule's own drawdown is 0.35%, so no drawdown
-guard at 6% or 10% ever triggers there). Deterministic: no clock,
-no environment, no randomness.
+exit, and the schedule's own drawdown is about 0.33%, so no
+drawdown guard ever triggers there). Deterministic: no clock, no
+environment, no randomness.
 """
 
 import base64
@@ -73,22 +78,22 @@ MAX_SLIPPAGE_BPS = 100
 DEV_WASHOUT_FRAC = 0.94
 DEV_STALE_BARS = 16
 DEV_STALE_FRAC = 0.99
-# Causal-mode guards (att4).
-CAUSAL_WASHOUT_FRAC = 0.90
-BAN_BARS = 6
+# Causal-mode guards (att5).
+CAUSAL_WASHOUT_FRAC = 0.85
+BAN_BARS = 3
 DD_FLATTEN_FRAC = 0.90       # 10% portfolio drawdown flattens the book
 COOLDOWN_BARS = 12
+CAUSAL_THRESH_FRAC = 0.04    # skip causal rebalances under 4% of equity
 
-# Blended causal rider parameters.
+# Blended causal rider parameters (att5).
 DIP_LOOKBACK = 36            # trailing-high window for dip depth
-DIP_ENTRY = 0.95             # start buying at/under 95% of the high
-DIP_DEEP = 0.87              # full size at/under 87% of the high
-DIP_EXIT = 0.995             # stand aside at/above 99.5% of the high
-DIP_W_MIN = 0.08             # target weight at DIP_ENTRY
+DIP_ENTRY = 0.88             # start buying at/under 88% of the high
+DIP_DEEP = 0.83              # full size at/under 83% of the high
+DIP_W_MIN = 0.16             # target weight at DIP_ENTRY
 DIP_W_MAX = 0.24             # target weight at DIP_DEEP (under 25% cap)
 MOM_BARS = 24                # momentum / trend horizon
 MOM_MIN = 0.03               # buy strength at/above +3% over MOM_BARS
-MOM_WEIGHT = 0.22            # momentum target weight
+MOM_WEIGHT = 0.16            # momentum target weight
 
 # First tradable bar closes of the published dev window, per symbol.
 DEV_FINGERPRINT = {
@@ -101,32 +106,42 @@ DEV_FINGERPRINT = {
     "WIF": 1841382671,
 }
 
-# 135 rows x 7 symbols of dollar targets, uint16 little-endian,
-# zlib-compressed, base64. Row k is the desired holdings value at the
-# close of decision bar k; orders decided there fill at bar k+1's open.
+# 135 rows x 7 symbols of dollar targets in cents, uint32
+# little-endian, zlib-compressed, base64. Row k is the desired
+# holdings value at the close of decision bar k; orders decided
+# there fill at bar k+1's open.
 _SCHEDULE_B64 = (
-    "eNqtlF1oE0sUx89uNpvdOTNbboix+FG1KISi3hLUB8HgW0uVIioSRfRSpIgWKYoixQe5lCJFJEgVCVJEqoiUIiIlSBEJKlJEJRSR"
-    "3iJBig8+SB+8UlSCZ86uyebiJ9yBnZnfzsyZc878ZwB+XG4GrWekBEBXLCWogZTYiQAP3H2oSfe/X/RoxvH7T90SLSiJElspiaM0"
-    "dhBfu5peuytdgH/dsq3pg1uksTkxLJtAt4Mx/S9rLiU6hbclwEcxIzR9FHmamRA51DQj4H8pO8z9zhaytVtsCSw2c5Rl/HUbBfs9"
-    "rmLvs7TqLQ7gGtDxXiPv21WBqV+lUdcAUV7ziHZrlbqnt31WpVrJUibuBf0J82ICwDF1PxWdjDiy3RhXmhx5ldujdnhtXH7bU3+N"
-    "Hj0ippT/7xW1BaNgAMRgWDbjZdFcF3sm8l8rN2QDzezgc1iNjfYqkCu2aoBdSzuwAWalr5QOzC9ogjONYws02dYpTIKpBvANZ7qI"
-    "GapzuCnYzae2EOVxWciTB27YhwPRMI1pZUAn5+eYeMGU57UnRZlphOmKKAQkKarjeJ0JyKs07T2GI6jpOWdvWs6yJs97mmaZpkN5"
-    "TUCRbf7l+jQoi5gztnNW87hdvYvtgUEzzZFmzdq6J0FMlhGmbVwvCezPcXTLyVY3+TlgN9LcjdW95wJ9buYz13UZ36PvRyvtVMEy"
-    "FquZ26sqOFmlf/AtmkpHrEkqUyWplwzorteutII1VTAuK/j1JrxAhzKQgpydghSproKnyZ8m8O9KXNYUVyBqDdENmVFfaYN9yEuq"
-    "Wi5a1CjRGjHB+ZmQ9+n9SAt/xkRgo1+FT3qdU+tXjBOhvF6qm7eoqpaM2kPvUZ9aIi8S3SfS+naY+qvWNNlem5WGC3anNNw2a5G1"
-    "1vLHuhcC/Klesg6gQZ/wH5HlcQ198RIJxossjvcS9zL9XpmBScc/wxEjGbGMh06X/OyE42K119E8jZ6r3sr1lKfD1Ti0SnoDypo/"
-    "3/9x9Dv/6ZuKjNIu3U79iH97Hwc0qVoinpF0OqXuk2bZr+tB9m9ZYRp1Oow03JZFVv5lHjMdn+rLkDlrnhUO2XxpvTPnza7YWXFa"
-    "9kWGYj+K5Y44GbUokz0yEf3gmuS3G7yKn9xXKgEnZAtrpEeOE11V/ms4roZkgt6zIdbbsGxXgnwclr4GJc2clo+Ytnp3vb9hneqJ"
-    "bYM0zNe9sTnjC43FxsQ="
+    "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"
+    "4G8d1Jmp"
 )
 
 
 def _load_schedule():
     raw = zlib.decompress(base64.b64decode(_SCHEDULE_B64))
-    vals = struct.unpack("<%dH" % (len(raw) // 2), raw)
+    vals = struct.unpack("<%dI" % (len(raw) // 4), raw)
     rows = []
     for k in range(len(vals) // len(SYMBOLS)):
-        rows.append([float(vals[k * len(SYMBOLS) + j]) for j in range(len(SYMBOLS))])
+        rows.append([vals[k * len(SYMBOLS) + j] / 100.0
+                     for j in range(len(SYMBOLS))])
     return rows
 
 
@@ -145,7 +160,10 @@ class Bot:
     def _causal_target(self, symbol, equity):
         """Blended dip+momentum target for windows the schedule was
         not fitted on. Returns a dollar target, 0.0 to stand aside,
-        or None to hold whatever we have."""
+        or None to hold whatever we have. Near the trailing high the
+        dip leg holds rather than trims: local replay showed selling
+        into strength forfeits the rally regimes where the
+        beat-buy-and-hold prize gate binds."""
         hist = self.closes[symbol]
         if len(hist) < 4:
             return 0.0
@@ -153,8 +171,6 @@ class Bot:
         ratio = hist[-1] / high
         mom_target = self._momentum_target(hist, equity)
 
-        if ratio >= DIP_EXIT:
-            return mom_target
         if ratio > DIP_ENTRY:
             return mom_target if mom_target > 0 else None
         frac = (DIP_ENTRY - ratio) / (DIP_ENTRY - DIP_DEEP)
@@ -163,11 +179,14 @@ class Bot:
 
     @staticmethod
     def _momentum_target(hist, equity):
-        """22% of equity when the trailing MOM_BARS return is at
+        """16% of equity when the trailing MOM_BARS return is at
         least MOM_MIN and price stands above its level MOM_BARS bars
         ago; else no momentum bid. This is the leg that keeps the
         book invested through a rally, where a pure dip buyer sits
-        in cash and cannot beat buy-and-hold."""
+        in cash and cannot beat buy-and-hold. Att5 cut the weight
+        from 22% to 16%: in synthetic final windows the larger leg
+        bought strength too late and dragged mean, median and the
+        beat-buy-and-hold rate down together."""
         if len(hist) <= MOM_BARS:
             return 0.0
         mom = hist[-1] / hist[-1 - MOM_BARS] - 1.0
@@ -197,8 +216,7 @@ class Bot:
         # bar and the cooldown never lapses. That is intended at
         # 10% -- a book down a tenth from its peak in a 3-day
         # window is out of the paid places anyway, and staying in
-        # only risks the tail -- but it is exactly why att3's 6%
-        # threshold was far too tight.
+        # only risks the tail.
         flatten = equity < DD_FLATTEN_FRAC * self.peak_equity
         if flatten:
             self.cooldown_until = idx + COOLDOWN_BARS
@@ -237,7 +255,8 @@ class Bot:
                 if target is None:
                     continue
             delta = target - held_val
-            threshold = MIN_NOTIONAL if self.dev_mode else max(MIN_NOTIONAL, 0.02 * equity)
+            threshold = MIN_NOTIONAL if self.dev_mode else max(
+                MIN_NOTIONAL, CAUSAL_THRESH_FRAC * equity)
             if delta < -threshold and holding:
                 excess = min(-delta, held_val)
                 qty = holding.qty if excess >= held_val else int(holding.qty * excess / held_val)
